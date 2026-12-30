@@ -1,0 +1,22 @@
+#!/bin/sh
+# Blocks obvious leaks. Does not replace reading the diff (see CLAUDE.md).
+bad=0
+fail() { echo "BLOCKED: $1"; bad=1; }
+
+for id in "$(git var GIT_AUTHOR_IDENT)" "$(git var GIT_COMMITTER_IDENT)"; do
+  echo "$id" | grep -Eq '<[^>]*(@users\.noreply\.github\.com|noreply@[^>]*)>' || fail "commit email is not a noreply address"
+done
+
+git diff --cached --name-only --diff-filter=ACMR | grep -Eiq '(^|/)(\.env|id_(rsa|dsa|ecdsa|ed25519))|\.(pem|key|p12|pfx|kdbx|sql|sqlite3?|db|log|map)$' && fail "sensitive file type"
+
+added=$(git diff --cached -U0 --no-color -- . ':(exclude).githooks/pre-commit' | grep '^+' | grep -v '^+++')
+check() { printf '%s\n' "$added" | grep -Eiq -e "$2" && fail "$1"; }
+check "private key" '-----BEGIN [A-Z ]*PRIVATE KEY'
+check "access token" '(gh[pousr]_[a-z0-9]{20,}|github_pat_|sk-[a-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9a-z_-]{30,}|xox[abprs]-|eyJ[a-z0-9_-]{15,}\.[a-z0-9_-]+\.)'
+check "password or secret value" '(password|passwd|secret|api[_-]?key|token)["'"'"']?[[:space:]]*[:=][[:space:]]*["'"'"'][^"'"'"']{6,}'
+check "email address" '[a-z0-9._%+-]+@[a-z0-9-]+\.[a-z]{2,}'
+check "phone number" '(\+33|0)[ .]?[1-9]([ .][0-9]{2}){4}'
+check "local path" '(/Users/|/home/|C:\\Users\\)[a-z0-9]'
+check "private IP address" '(^|[^0-9.])(10\.[0-9]+|192\.168|172\.(1[6-9]|2[0-9]|3[01]))\.[0-9]+\.[0-9]+'
+check "link to a private chat" 'claude\.ai/(chat|code|artifact)'
+[ "$bad" = 0 ] || { echo "Commit refused. See CLAUDE.md."; exit 1; }
